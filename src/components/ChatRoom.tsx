@@ -1,22 +1,88 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Send, Users, UserPlus, Hash, MessageSquare, Copy, Trash2, Edit2, X, Check } from 'lucide-react';
+import { Send, Users, Hash, MessageSquare, Copy, Trash2, Edit2, X, Check, Loader2 } from 'lucide-react';
+import { 
+  collection, 
+  addDoc, 
+  onSnapshot, 
+  query, 
+  orderBy, 
+  serverTimestamp, 
+  deleteDoc, 
+  doc, 
+  updateDoc,
+  limit 
+} from 'firebase/firestore';
+import { db, auth } from '../lib/firebase';
+
+enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
 
 interface Message {
   id: string;
-  user: string;
+  userId: string;
+  userName: string;
   text: string;
-  timestamp: number;
+  timestamp: any;
 }
 
 export default function ChatRoom() {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [userProfiles, setUserProfiles] = useState<Record<string, any>>({});
   const [input, setInput] = useState('');
-  const [memberCount, setMemberCount] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editInput, setEditInput] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const handleFirestoreError = (error: unknown, operationType: OperationType, path: string | null) => {
+    const errInfo = {
+      error: error instanceof Error ? error.message : String(error),
+      authInfo: {
+        userId: auth.currentUser?.uid,
+        email: auth.currentUser?.email,
+        emailVerified: auth.currentUser?.emailVerified,
+      },
+      operationType,
+      path
+    };
+    console.error('Firestore Error: ', JSON.stringify(errInfo));
+    alert("Xatolik yuz berdi. Iltimos, tizimga kirganingizni va ruxsatingiz borligini tekshiring.");
+  };
+
+  useEffect(() => {
+    const q = query(collection(db, 'chat_messages'), orderBy('timestamp', 'asc'), limit(50));
+    
+    // Fetch users profiles to get latest names/colors
+    const unsubUsers = onSnapshot(collection(db, 'users'), (snapshot) => {
+      const profiles: Record<string, any> = {};
+      snapshot.forEach(doc => {
+        profiles[doc.id] = doc.data();
+      });
+      setUserProfiles(profiles);
+    });
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const msgs = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      })) as Message[];
+      setMessages(msgs);
+      setLoading(false);
+    }, (error) => {
+      handleFirestoreError(error, OperationType.GET, 'chat_messages');
+      setLoading(false);
+    });
+
+    return () => { unsubscribe(); unsubUsers(); };
+  }, []);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -24,36 +90,35 @@ export default function ChatRoom() {
     }
   }, [messages]);
 
-  const handleSend = () => {
+  const handleSend = async () => {
     if (!input.trim()) return;
-
-    if (/^\d+$/.test(input.trim())) {
-      const count = parseInt(input.trim());
-      setMemberCount(prev => prev + count);
-      const newMessage: Message = {
-        id: Date.now().toString(),
-        user: 'Tizim',
-        text: `${count} ta yangi a'zo qo'shildi!`,
-        timestamp: Date.now()
-      };
-      setMessages([...messages, newMessage]);
-      setInput('');
+    if (!auth.currentUser) {
+      alert("Xabar yozish uchun tizimga kiring!");
       return;
     }
 
-    const newMessage: Message = {
-      id: Date.now().toString(),
-      user: 'Siz',
-      text: input,
-      timestamp: Date.now()
-    };
-    setMessages([...messages, newMessage]);
-    setInput('');
+    const path = 'chat_messages';
+    try {
+      await addDoc(collection(db, path), {
+        text: input,
+        userId: auth.currentUser.uid,
+        userName: auth.currentUser.displayName || 'Anonim',
+        timestamp: serverTimestamp()
+      });
+      setInput('');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
   };
 
-  const deleteMessage = (id: string) => {
-    setMessages(messages.filter(m => m.id !== id));
-    setSelectedMessageId(null);
+  const deleteMessage = async (id: string) => {
+    const path = `chat_messages/${id}`;
+    try {
+      await deleteDoc(doc(db, 'chat_messages', id));
+      setSelectedMessageId(null);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
   };
 
   const copyMessage = (text: string) => {
@@ -68,11 +133,21 @@ export default function ChatRoom() {
     setSelectedMessageId(null);
   };
 
-  const saveEdit = () => {
-    setMessages(messages.map(m => m.id === editingMessageId ? { ...m, text: editInput } : m));
-    setEditingMessageId(null);
-    setEditInput('');
+  const saveEdit = async () => {
+    if (!editingMessageId) return;
+    const path = `chat_messages/${editingMessageId}`;
+    try {
+      await updateDoc(doc(db, 'chat_messages', editingMessageId), {
+        text: editInput
+      });
+      setEditingMessageId(null);
+      setEditInput('');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
   };
+
+  const isMyMessage = (userId: string) => auth.currentUser?.uid === userId;
 
   return (
     <div className="max-w-4xl mx-auto p-4 md:p-8 h-[80vh] flex flex-col gap-4">
@@ -83,16 +158,21 @@ export default function ChatRoom() {
         </div>
         <div className="flex items-center gap-4 bg-zinc-800 px-4 py-2 rounded-full border-2 border-white">
           <Users size={20} className="text-lime-400" />
-          <span className="font-black font-mono text-xl">{memberCount}</span>
+          <span className="font-black font-mono text-xl">{messages.length}</span>
         </div>
       </header>
 
       <div className="flex-1 bg-white border-4 border-black p-4 overflow-y-auto space-y-6 custom-scrollbar relative" ref={scrollRef}>
         <AnimatePresence>
-          {messages.length === 0 ? (
+          {loading ? (
+            <div className="h-full flex flex-col items-center justify-center">
+              <Loader2 className="animate-spin text-rose-500" size={40} />
+              <p className="font-black uppercase mt-4 text-xs">Yuklanmoqda...</p>
+            </div>
+          ) : messages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center opacity-30 text-center">
               <Hash size={60} />
-              <p className="font-black uppercase mt-4">Xabarlar hali yo'q.<br/>Biror raqam yozing va a'zolar qo'shing!</p>
+              <p className="font-black uppercase mt-4">Xabarlar hali yo'q.<br/>Birinchi bo'lib yozing!</p>
             </div>
           ) : (
             messages.map((m) => (
@@ -101,18 +181,28 @@ export default function ChatRoom() {
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.9 }}
-                className={`flex flex-col group ${m.user === 'Siz' ? 'items-end' : 'items-start'}`}
+                className={`flex flex-col group ${isMyMessage(m.userId) ? 'items-end' : 'items-start'}`}
               >
                 <div className="relative">
                   <div 
-                    onClick={() => m.user === 'Siz' && setSelectedMessageId(selectedMessageId === m.id ? null : m.id)}
-                    className={`max-w-[85%] p-4 border-4 border-black font-bold text-base cursor-pointer transition-all ${
-                      m.user === 'Siz' 
-                        ? 'bg-lime-400 text-black rounded-l-2xl rounded-tr-2xl shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]' 
-                        : 'bg-zinc-100 rounded-r-2xl rounded-tl-2xl'
-                    }`}
+                    onClick={() => isMyMessage(m.userId) && setSelectedMessageId(selectedMessageId === m.id ? null : m.id)}
+                    className={`max-w-[85%] p-4 border-4 border-black font-bold text-base cursor-pointer transition-all shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] ${
+                      userProfiles[m.userId]?.profileColor || (isMyMessage(m.userId) ? 'bg-lime-400' : 'bg-zinc-100')
+                    } ${isMyMessage(m.userId) ? 'rounded-l-2xl rounded-tr-2xl' : 'rounded-r-2xl rounded-tl-2xl'}`}
                   >
-                    <span className="block text-[10px] uppercase opacity-50 mb-1 tracking-widest">{m.user}</span>
+                    <div className="flex items-center gap-2 mb-1">
+                      {userProfiles[m.userId]?.photoURL && (
+                        <img 
+                          src={userProfiles[m.userId].photoURL} 
+                          alt="" 
+                          className="w-5 h-5 border-2 border-black rounded-none object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                      )}
+                      <span className="block text-[10px] uppercase opacity-50 tracking-widest">
+                        {userProfiles[m.userId]?.displayName || m.userName}
+                      </span>
+                    </div>
                     {editingMessageId === m.id ? (
                       <div className="flex flex-col gap-2">
                         <textarea 
@@ -131,7 +221,6 @@ export default function ChatRoom() {
                     )}
                   </div>
 
-                  {/* Context Menu Overlay */}
                   {selectedMessageId === m.id && (
                     <motion.div 
                       initial={{ opacity: 0, y: 10 }}
@@ -157,20 +246,28 @@ export default function ChatRoom() {
       </div>
 
       <div className="flex gap-4">
-        <input 
-          type="text" 
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-          placeholder="Xabar yoki raqam yozing..."
-          className="flex-1 border-4 border-black p-4 font-black text-lg focus:outline-none focus:ring-4 ring-rose-200 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]"
-        />
-        <button 
-          onClick={handleSend}
-          className="bg-black text-white p-4 aspect-square border-4 border-black hover:bg-zinc-800 transition-colors shadow-[4px_4px_0px_0px_rgba(255,100,255,1)] active:shadow-none active:translate-x-1 active:translate-y-1"
-        >
-          <Send />
-        </button>
+        {!auth.currentUser ? (
+          <div className="flex-1 bg-zinc-100 border-4 border-black p-4 flex items-center justify-center gap-2">
+            <span className="font-bold text-sm uppercase">Xabar yozish uchun tizimga kiring</span>
+          </div>
+        ) : (
+          <>
+            <input 
+              type="text" 
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+              placeholder="Xabar yozing..."
+              className="flex-1 border-4 border-black p-4 font-black text-lg focus:outline-none focus:ring-4 ring-rose-200 shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]"
+            />
+            <button 
+              onClick={handleSend}
+              className="bg-black text-white p-4 aspect-square border-4 border-black hover:bg-zinc-800 transition-colors shadow-[4px_4px_0px_0px_rgba(255,100,255,1)] active:shadow-none active:translate-x-1 active:translate-y-1"
+            >
+              <Send />
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

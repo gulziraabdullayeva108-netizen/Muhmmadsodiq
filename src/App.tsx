@@ -15,9 +15,14 @@ import {
   VolumeX, 
   ChevronRight,
   Sparkles,
-  ArrowRight
+  ArrowRight,
+  LogOut,
+  User as UserIcon,
+  Edit2
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { auth, signInWithGoogle, logout } from './lib/firebase';
+import { onAuthStateChanged, User } from 'firebase/auth';
 
 // --- Games ---
 import TugOfWar from './components/TugOfWar';
@@ -25,18 +30,34 @@ import WheelOfFortune from './components/WheelOfFortune';
 import QuizGame from './components/QuizGame';
 import ParentsPortal from './components/ParentsPortal';
 import ChatRoom from './components/ChatRoom';
-import { MessageSquare, LogIn } from 'lucide-react';
+import ProfileSettings from './components/ProfileSettings';
+import { MessageSquare, LogIn, Settings, ShieldCheck } from 'lucide-react';
 
 type AgeRange = '5-8' | '9-17';
 type UserType = 'child' | 'parent';
-type GameType = 'tug-of-war' | 'wheel' | 'quiz' | 'chat' | 'portal' | 'none';
+type GameType = 'tug-of-war' | 'wheel' | 'quiz' | 'chat' | 'portal' | 'profile' | 'admin' | 'none';
 
 export default function App() {
   const [userType, setUserType] = useState<UserType | 'none'>('none');
   const [ageRange, setAgeRange] = useState<AgeRange | 'none'>('none');
   const [game, setGame] = useState<string>('none');
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+
+  const ADMIN_EMAIL = 'gulziraabdullayeva108@gmail.com';
+
+  // Auth Listener
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      // Automatically redirect to profile if no photo
+      if (currentUser && !currentUser.photoURL && game === 'none') {
+        setGame('profile');
+      }
+    });
+    return () => unsubscribe();
+  }, [game]);
 
   // Background Music Logic
   useEffect(() => {
@@ -66,6 +87,23 @@ export default function App() {
 
   const renderContent = () => {
     if (game === 'chat') return <ChatRoom />;
+    if (game === 'profile') return <ProfileSettings onBack={() => setGame('none')} />;
+    if (game === 'admin') {
+      return (
+        <div className="max-w-4xl mx-auto p-8">
+          <h2 className="text-4xl font-black uppercase mb-8">Admin Dashboard</h2>
+          <div className="bg-white border-8 border-black p-8 shadow-[12px_12px_0px_0px_rgba(0,0,0,1)]">
+            <p className="text-xl font-bold mb-4">Xush kelibsiz, Admin!</p>
+            <p className="opacity-70">Bu yerda siz foydalanuvchilar faolligini kuzatishingiz mumkin.</p>
+            <div className="mt-8 border-t-4 border-black pt-8">
+              <h3 className="text-2xl font-black uppercase mb-4">Tizimga kirganlar</h3>
+              <p className="italic">Hozircha faqat siz adminlik huquqiga egasiz.</p>
+            </div>
+          </div>
+          <button onClick={() => setGame('none')} className="mt-8 underline font-bold">Asosiy menyuga qaytish</button>
+        </div>
+      );
+    }
     if (userType === 'none') {
       return (
         <motion.div 
@@ -234,12 +272,52 @@ export default function App() {
           
           {/* Right: Music & Login */}
           <div className="flex items-center gap-3">
-            <button 
-              onClick={() => alert("Google orqali kirish funksiyasi Firebase sozlanishi bilan ishga tushadi.")}
-              className="hidden md:flex items-center gap-2 border-4 border-black px-4 py-2 font-black uppercase text-xs bg-white hover:bg-black hover:text-white transition-all shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] active:shadow-none active:translate-x-1 active:translate-y-1"
-            >
-              <LogIn size={16} /> Kirish
-            </button>
+            {user ? (
+              <div className="flex items-center gap-2">
+                {user.email === ADMIN_EMAIL && (
+                  <button 
+                    onClick={() => setGame('admin')}
+                    className="p-2 border-4 border-black bg-yellow-400 hover:bg-yellow-300 transition-all shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:shadow-none active:translate-x-1 active:translate-y-1"
+                    title="Admin Panel"
+                  >
+                    <ShieldCheck size={20} />
+                  </button>
+                )}
+                <div className="hidden sm:flex flex-col items-end mr-2">
+                  <span className="text-[10px] font-black uppercase opacity-50">Profile</span>
+                  <span className="text-xs font-bold truncate max-w-[100px]">{user.displayName}</span>
+                </div>
+                <button 
+                  onClick={() => setGame('profile')}
+                  className="relative group w-10 h-10 border-4 border-black"
+                >
+                  {user.photoURL ? (
+                    <img src={user.photoURL} alt={user.displayName || ''} className="w-full h-full rounded-none object-cover" referrerPolicy="no-referrer" />
+                  ) : (
+                    <div className="w-full h-full bg-white flex items-center justify-center">
+                      <UserIcon size={20} />
+                    </div>
+                  )}
+                  <div className="absolute -bottom-1 -right-1 bg-black text-white p-0.5 border-2 border-white rounded-none">
+                    <Edit2 size={8} />
+                  </div>
+                </button>
+                <button 
+                  onClick={() => logout()}
+                  className="p-2 border-4 border-black bg-white hover:bg-rose-500 hover:text-white transition-all shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:shadow-none active:translate-x-1 active:translate-y-1"
+                  title="Chiqish"
+                >
+                  <LogOut size={16} />
+                </button>
+              </div>
+            ) : (
+              <button 
+                onClick={() => signInWithGoogle()}
+                className="hidden md:flex items-center gap-2 border-4 border-black px-4 py-2 font-black uppercase text-xs bg-white hover:bg-black hover:text-white transition-all shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] active:shadow-none active:translate-x-1 active:translate-y-1"
+              >
+                <LogIn size={16} /> Kirish
+              </button>
+            )}
             <button 
               onClick={toggleAudio}
               className="w-12 h-12 border-4 border-black flex items-center justify-center bg-white hover:bg-black hover:text-white transition-all shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] active:shadow-none active:translate-x-1 active:translate-y-1"
